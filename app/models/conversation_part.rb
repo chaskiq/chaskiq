@@ -54,6 +54,20 @@ class ConversationPart < ApplicationRecord
     messageable
   end
 
+  def self.package_frame_for(visitor, conversation_key, message_key)
+    return unless visitor && conversation_key.is_a?(String) && message_key.is_a?(String)
+
+    joins(:conversation).find_by(
+      key: message_key, messageable_type: "ConversationPartBlock", private_note: [nil, false],
+      conversations: { key: conversation_key, app_id: visitor.app_id, main_participant_id: visitor.id }
+    )
+  end
+
+  def frame_package_name
+    blocks = message.blocks
+    blocks["app_package"] || blocks["appPackage"] if blocks.is_a?(Hash)
+  end
+
   def message=(message)
     # message should be a hash containing html_content,
     # serialized_content, text_content
