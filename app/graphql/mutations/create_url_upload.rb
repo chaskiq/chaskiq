@@ -26,32 +26,14 @@ module Mutations
 
     field :direct_upload, UrlUpload, null: false
 
-    def download_to_file(uri)
-      stream = URI.parse(uri).open # URI.open(uri, "rb")
-      return stream if stream.respond_to?(:path) # Already file-like
-
-      Tempfile.new.tap do |file|
-        file.binmode
-        IO.copy_stream(stream, file)
-        stream.close
-        file.rewind
-      end
-    end
-
     def resolve(input:)
-      tmp_img = download_to_file(input.url)
-
-      file = ActionDispatch::Http::UploadedFile.new(
-        tempfile: tmp_img,
-        filename: File.basename(tmp_img)
-      )
-
-      blob = ActiveStorage::Blob.create_and_upload!(
-        io: file,
-        filename: file.original_filename,
-        content_type: file.content_type,
-        identify: false
-      )
+      DirectUploadGrant.principal(request: context[:request], agent: context[:current_user], app: context[:app])
+      blob = Tempfile.create("url-upload", binmode: true) do |file|
+        PublicUrlFetcher.get(input.url) { |response| response.read_body(file) }
+        file.rewind
+        ActiveStorage::Blob.create_and_upload!(io: file, filename: File.basename(file.path), identify: false)
+      end
+      ActiveStorage::Current.url_options = { host: Chaskiq::Config.fetch("HOST", nil) }
 
       {
         direct_upload: {
@@ -63,9 +45,8 @@ module Mutations
           signed_blob_id: blob.signed_id
         }
       }
+    rescue PublicUrlFetcher::Error, DirectUploadGrant::Error => e
+      raise GraphQL::ExecutionError, e.message
     end
   end
 end
-
-# add this mutation to your Mutation type
-# field :create_direct_upload, mutation: CreateUrlUpload
