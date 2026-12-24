@@ -10,16 +10,29 @@ class PublicUrlFetcher
   REDIRECT_CODES = %w[301 302 303 307 308].freeze
   INVALID_URL = "A public HTTP(S) URL is required"
 
-  def self.get(url)
+  def self.get(url, &)
+    request(url, Net::HTTP::Get, redirects: MAX_REDIRECTS, &)
+  end
+
+  # The widget payload belongs only to the registered integration endpoint.
+  def self.post_json(url, payload)
+    request(url, Net::HTTP::Post, redirects: 0, body: payload.to_json, &:body)
+  end
+
+  def self.request(url, request_class, redirects:, body: nil)
     uri = URI.parse(url.to_s)
-    (MAX_REDIRECTS + 1).times do |hop|
+    (redirects + 1).times do |hop|
       http = connection(uri)
-      request = Net::HTTP::Get.new(uri, "User-Agent" => "ChaskiqApp/Crawler")
+      request = request_class.new(uri, "User-Agent" => "ChaskiqApp/Crawler")
+      if body
+        request["Content-Type"] = "application/json"
+        request.body = body
+      end
       http.request(request) do |response|
         return yield(response) if response.is_a?(Net::HTTPSuccess)
 
         raise Error, "Download failed" unless REDIRECT_CODES.include?(response.code)
-        raise Error, "Too many redirects" if hop == MAX_REDIRECTS
+        raise Error, "Too many redirects" if hop == redirects
         raise Error, "Invalid redirect" if response["Location"].blank?
 
         uri = uri.merge(response["Location"])
@@ -30,6 +43,7 @@ class PublicUrlFetcher
          Net::HTTPBadResponse, Net::HTTPHeaderSyntaxError, Zlib::Error
     raise Error, "Download failed"
   end
+  private_class_method :request
 
   def self.connection(uri)
     ip = public_address!(uri)
