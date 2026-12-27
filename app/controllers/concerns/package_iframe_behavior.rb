@@ -3,61 +3,22 @@
 module PackageIframeBehavior
   extend ActiveSupport::Concern
 
+  class InvalidFrame < StandardError; end
+
   def package_iframe
-    if params[:token]
-      data = CHASKIQ_FRAME_VERIFIER.verify(params[:token])
-      # in case an user_token is provided
-      if params[:user_token].present?
-        data.merge!({
-                      current_user: CHASKIQ_FRAME_VERIFIER.verify(params[:user_token])
-                    })
-      end
+    html = if params.key?(:token)
+             signed_package_frame(params[:token])
+           else
+             widget_package_frame(params[:data])
+           end
+    raise InvalidFrame unless html.is_a?(String)
 
-      @app = App.find_by(key: data[:app_id])
-
-      pkg = AppPackageIntegration.find(data[:package_id])
-      html = pkg.presenter.sheet_view(data)
-    elsif params[:data].present?
-      data = JSON.parse(params[:data])
-      @app = App.find_by(key: data["data"]["app_id"])
-      url_base = data["data"]["field"]["action"]["url"]
-      url = handle_url_data(url_base)
-      # TODO: unify this with the API auth
-      app_user, app_data = handle_user_data(data)
-
-      app_user.as_json(methods: %i[
-                         email
-                         name
-                         display_name
-                         avatar_url
-                         first_name
-                         last_name
-                       ])
-
-      if url_base.match(%r{^/package_iframe_internal/})
-
-        package = @app.app_package_integrations
-                      .joins(:app_package)
-                      .find_by("app_packages.name": data["data"]["id"])
-
-        presenter = package.presenter
-        data.merge!({ "data" => data["data"].merge("package" => package, "user" => app_user) })
-
-        data["data"].merge!({
-                              "app_key" => data["data"]["app_id"],
-                              "user" => app_user
-                            })
-
-        html = presenter.sheet_view(data["data"]&.with_indifferent_access)
-      else
-        html = iframe_package_request(url, data, app_user)
-      end
-    end
-
-    # rubocop:disable Rails/OutputSafety
     response.headers.delete "X-Frame-Options"
-    render html: html.html_safe, layout: false
-    # rubocop:enable Rails/OutputSafety
+    render html: html.html_safe, layout: false # rubocop:disable Rails/OutputSafety
+  rescue InvalidFrame, ActiveSupport::MessageVerifier::InvalidSignature, PublicUrlFetcher::Error
+    head :unprocessable_entity
+  rescue ActiveRecord::RecordNotFound
+    head :not_found
   end
 
   def package_iframe_internal
@@ -96,39 +57,92 @@ module PackageIframeBehavior
     # rubocop:enable Rails/OutputSafety
   end
 
-  def handle_user_data(data)
-    user_data = @app.decrypt(data["data"]["enc_data"])
+  private
 
-    app_user = if user_data.present? && user_data[:email].present?
-                 @app.app_users.users.find_by(email: user_data[:email])
-               elsif data.dig("data", "enc_data", "identifier_key") && @app.compare_user_identifier(data["data"]["enc_data"])
-                 @app.app_users.users.find_by(email: data.dig("data", "enc_data", "email"))
-               elsif data.dig("data", "session_id").present?
-                 @app.app_users.find_by(
-                   session_id: data.dig("data", "session_id")
-                 )
-               else
-                 @app.app_users.find_by(
-                   session_id: cookies[cookie_namespace]
-                 )
-               end
-  rescue StandardError
-    app_user = @app.app_users.find_by(
-      session_id: cookies[cookie_namespace]
-    )
+  def signed_package_frame(token, expected_integration: nil)
+    raise InvalidFrame unless token.is_a?(String)
+
+    claims = CHASKIQ_FRAME_VERIFIER.verify(token)
+    raise InvalidFrame unless claims.is_a?(Hash)
+
+    data = claims.with_indifferent_access
+    integration = AppPackageIntegration.find(data[:package_id])
+    app = integration.app
+    # Older native presenters sign the numeric app ID, others sign the public key.
+    raise InvalidFrame unless [app.id.to_s, app.key].include?(data[:app_id].to_s)
+    raise InvalidFrame unless integration.app_package.name.casecmp?(params[:package])
+    raise InvalidFrame if integration.external_package? || (expected_integration && integration != expected_integration)
+
+    data[:current_user] = CHASKIQ_FRAME_VERIFIER.verify(params[:user_token]) if params[:user_token].present?
+    integration.presenter.sheet_view(data)
   end
 
-  def handle_url_data(url_base)
-    if url_base.match(%r{^/package_iframe_internal/})
-      "#{Chaskiq::Config.get('HOST')}#{url_base}"
-    else
-      url_base
+  def widget_package_frame(raw)
+    raise InvalidFrame unless raw.is_a?(String)
+
+    envelope = JSON.parse(raw)
+    frame = envelope["data"] if envelope.is_a?(Hash)
+    raise InvalidFrame unless frame.is_a?(Hash) && frame["app_id"].is_a?(String) && frame["id"].is_a?(String)
+    raise InvalidFrame unless frame["id"].casecmp?(params[:package])
+
+    @app = App.find_by!(key: frame["app_id"])
+    integration = @app.find_app_package(frame["id"])
+    raise ActiveRecord::RecordNotFound unless integration
+
+    action = frame["field"]["action"] if frame["field"].is_a?(Hash)
+    raise InvalidFrame unless action.is_a?(Hash)
+
+    user = frame_user(frame)
+    if frame.key?("conversation_key") || frame.key?("message_key")
+      message = ConversationPart.package_frame_for(user, frame["conversation_key"], frame["message_key"])
+      raise InvalidFrame unless message && message.frame_package_name == integration.app_package.name
     end
+
+    return external_package_frame(integration, frame, action, user) if integration.external_package?
+
+    native_package_frame(integration, frame, action["url"], user)
+  rescue JSON::ParserError
+    raise InvalidFrame
   end
 
-  def iframe_package_request(url, data, app_user)
-    resp = Faraday.post(url, data.merge!(user: app_user).to_json,
-                        "Content-Type" => "application/json")
-    resp.body
+  def external_package_frame(integration, frame, action, user)
+    endpoint = integration.app_package.sheet_url
+    raise InvalidFrame if endpoint.blank? || (action.key?("url") && action["url"] != endpoint)
+
+    data = frame.except("enc_data", "session_id")
+    html = PublicUrlFetcher.post_json(endpoint, { data: data, user: user })
+    response.headers["Content-Security-Policy"] = "sandbox allow-scripts allow-forms"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    html
+  end
+
+  def native_package_frame(integration, frame, url, user)
+    name = integration.app_package.name
+    if url.is_a?(String) && url.start_with?("/package_iframe/#{name}?")
+      token = Rack::Utils.parse_query(URI.parse(url).query)["token"]
+      return signed_package_frame(token, expected_integration: integration)
+    end
+    raise InvalidFrame unless url == "/package_iframe_internal/#{name}"
+
+    data = frame.with_indifferent_access.merge(
+      app_key: @app.key, package: integration, package_id: integration.id, user: user
+    )
+    integration.presenter.sheet_view(data)
+  rescue URI::InvalidURIError
+    raise InvalidFrame
+  end
+
+  def frame_user(frame)
+    credentials = frame["enc_data"]
+    profile = @app.decrypt(credentials)
+    email = profile[:email]
+    if email.blank? && @app.encryption_enabled? && credentials.is_a?(Hash) && credentials["email"].is_a?(String) &&
+       credentials["identifier_key"].is_a?(String) && @app.compare_user_identifier(credentials)
+      email = credentials["email"]
+    end
+    return @app.app_users.users.find_by(email: email) if email.present?
+
+    session_id = frame["session_id"].presence || cookies[cookie_namespace]
+    @app.app_users.find_by(session_id: session_id) if session_id.is_a?(String) && session_id.present?
   end
 end
