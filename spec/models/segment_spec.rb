@@ -10,6 +10,74 @@ RSpec.describe Segment, type: :model do
     ]
   end
 
+  describe "segment comparison safety" do
+    let!(:contact) { app.add_user(email: "contact@example.com") }
+    let(:email_filter) { { attribute: "email", type: "string", comparison: "eq", value: contact.email } }
+
+    {
+      "email" => "string",
+      "custom_country" => "string",
+      "tags" => "string",
+      "last_visited_at" => "date",
+      "web_sessions" => "integer"
+    }.each do |attribute, type|
+      it "rejects unsupported comparisons for #{attribute} even in an OR group" do
+        filters = [
+          { type: "match", value: "or" },
+          email_filter,
+          { attribute: attribute, type: type, comparison: "matches", value: "%" }
+        ]
+        segment = app.segments.new(predicates: filters)
+
+        expect(segment).not_to be_valid
+        expect(segment.errors[:predicates]).to be_present
+        expect(segment.execute_query).to be_empty
+      end
+    end
+
+    it "returns an empty page without querying Elasticsearch for unsupported comparisons" do
+      segment = app.segments.new(predicates: [email_filter.merge(comparison: "unsupported")])
+      expect(AppUser).not_to receive(:search)
+      expect(segment.es_search(1, 20).total_count).to eq(0)
+    end
+
+    it "rejects an unsupported comparison on the match control when saving or running a segment" do
+      segment = app.segments.create!(predicates: [email_filter])
+      invalid = { type: "match", attribute: "match", comparison: "unsupported", value: "and" }
+      expect(segment.update(predicates: [invalid, email_filter])).to be(false)
+      expect(segment.execute_query).to be_empty
+      expect(segment.reload.execute_query).to contain_exactly(contact)
+    end
+
+    it "keeps previously stored unsupported filters from widening a campaign audience" do
+      campaign = FactoryBot.create(:campaign, app: app, segments: [email_filter])
+      expect(campaign.available_segments).to contain_exactly(contact)
+
+      campaign.update!(segments: [email_filter.merge(comparison: "matches", value: "%")])
+      expect(campaign.reload.available_segments).to be_empty
+    end
+
+    it "still applies permitted comparisons to integers, strings and tags" do
+      contact.update!(tag_list: ["vip"])
+      app.add_user(email: "other@example.com")
+      filters = [
+        { type: "integer", attribute: "id", comparison: "gteq", value: contact.id },
+        { type: "string", attribute: "email", comparison: "not_in", value: ["excluded@example.com"] },
+        { type: "string", attribute: "tags", comparison: "contains_start", value: "vi" }
+      ]
+      segment = app.segments.new(predicates: filters)
+      expect(segment).to be_valid
+      expect(segment.execute_query).to contain_exactly(contact)
+    end
+
+    it "compares date lists against the date portion of timestamps" do
+      contact.update!(last_visited_at: Time.utc(2025, 3, 12, 15))
+      filter = { type: "date", attribute: "last_visited_at", comparison: "in", value: %w[2025-03-11 2025-03-12] }
+      expect(app.segments.new(predicates: [filter]).execute_query).to contain_exactly(contact)
+      expect(app.segments.new(predicates: [filter.merge(comparison: "not_in")]).execute_query).to be_empty
+    end
+  end
+
   describe "creation" do
     let(:predicates) do
       [{
