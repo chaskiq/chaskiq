@@ -4,7 +4,8 @@ module MessageApis::ContactFields
     # Sent when an app has been inserted into a conversation, message or
     # the home screen, so that you can render the app.
     def self.initialize_hook(kind:, ctx:)
-      type_value = ctx.dig(:values, :type)
+      return { definitions: [] } unless agent_policy(ctx)&.can_read_users?
+
       block_type = ctx.dig(:values, :block_type)
       {
         # ctx: ctx,
@@ -27,17 +28,12 @@ module MessageApis::ContactFields
       ]
     end
 
-    # Submit flow webhook URL
-    # Sent when an end-user interacts with your app, via a button,
-    # link, or text input. This flow can occur multiple times as an
-    # end-user interacts with your app.
+    # Both opening the editor and saving it require contact management access.
     def self.submit_hook(kind:, ctx:)
-      conversation = Conversation.find_by(
-        key: ctx[:conversation_key]
-      )
-      app = ctx[:package].app
+      return { definitions: [] } unless agent_policy(ctx)&.can_manage_users?
 
-      user = conversation&.main_participant || app.app_users.find_by(id: ctx[:conversation_participant])
+      user = contact_for(ctx)
+      return { definitions: [] } unless user
 
       error_notice = {
         type: "text",
@@ -97,6 +93,8 @@ module MessageApis::ContactFields
     # them configuration options before it’s inserted. Leaving this option
     # blank will skip configuration.
     def self.configure_hook(kind:, ctx:)
+      return { definitions: [] } unless agent_policy(ctx)&.can_read_users?
+
       {
         kind: "initialize",
         definitions: []
@@ -105,11 +103,11 @@ module MessageApis::ContactFields
     end
 
     def self.content_hook(kind:, ctx:)
-      conversation = Conversation.find_by(
-        key: ctx[:conversation_key]
-      )
+      policy = agent_policy(ctx)
+      return { definitions: [] } unless policy&.can_read_users?
 
-      user = conversation&.main_participant || ctx[:package].app.app_users.find_by(id: ctx[:conversation_participant])
+      user = contact_for(ctx)
+      return { definitions: [] } unless user
 
       definitions = [
         {
@@ -127,14 +125,16 @@ module MessageApis::ContactFields
                end
       }
 
-      definitions << {
-        id: "fullcontact-enrich-btn",
-        label: "Edit fields",
-        type: "button",
-        action: {
-          type: "submit"
+      if policy.can_manage_users?
+        definitions << {
+          id: "fullcontact-enrich-btn",
+          label: "Edit fields",
+          type: "button",
+          action: {
+            type: "submit"
+          }
         }
-      }
+      end
 
       {
         definitions: definitions
@@ -144,5 +144,35 @@ module MessageApis::ContactFields
     # Submit Sheet flow webhook URL (optional)
     # Sent when a sheet has been submitted. A sheet is an iframe you’ve loaded in the Messenger that is closed and submitted when the Submit Sheets JS method is called.
     def self.sheet_view(params); end
+
+    def self.agent_policy(ctx)
+      agent = ctx[:current_user]
+      return unless agent.is_a?(Agent) && agent.persisted?
+
+      policy = AppPolicy.new(ctx[:package].app, user: agent)
+      policy if policy.show?
+    end
+
+    def self.contact_for(ctx)
+      app = ctx[:package].app
+      id = ctx[:conversation_participant]
+      key = ctx[:conversation_key]
+
+      # A supplied conversation must resolve in this app and agree with the contact.
+      unless key.nil?
+        return unless key.is_a?(String) && key.present?
+
+        participant_id = app.conversations.where(key: key).pick(:main_participant_id)
+        return if participant_id.nil? || (!id.nil? && id.to_s != participant_id.to_s)
+
+        id = participant_id
+      end
+
+      return unless id.to_s.match?(/\A[1-9]\d*\z/)
+
+      app.app_users.find_by(id: id)
+    end
+
+    private_class_method :agent_policy, :contact_for
   end
 end

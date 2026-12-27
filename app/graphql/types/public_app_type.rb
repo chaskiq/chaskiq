@@ -35,11 +35,10 @@ module Types
     end
 
     def app_package(id:)
-      # object.app_package_integrations.find(id)
-      # object.app_packages.find_by(name: id)
-      object.app_package_integrations
-            .joins(:app_package)
-            .find_by("app_packages.name": id)
+      # AppType inherits this resolver for the agent inbox.
+      return if id == "ContactFields" && !current_user.is_a?(Agent)
+
+      object.find_app_package(id)
     end
 
     def home_apps
