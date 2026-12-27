@@ -66,6 +66,24 @@ RSpec.describe Api::GraphqlController, type: :controller do
                      .and_return(true)
     end
 
+    it "denies segment searches when the signed-in contact shares an agent's id" do
+      agent_role.update!(role: "agent")
+      app.app_users.create!(id: agent_role.agent_id, email: data[:email], type: "AppUser")
+      filter = { attribute: "email", type: "string", comparison: "eq", value: data[:email] }
+
+      graphql_raw_post(
+        raw: <<~GRAPHQL,
+          mutation($appKey: String!, $search: Any!) {
+            predicatesSearch(appKey: $appKey, search: $search) { appUsers { collection { id } } }
+          }
+        GRAPHQL
+        variables: { appKey: app.key, search: { data: { predicates: [filter] } } }
+      )
+
+      expect(response.parsed_body.dig("errors", 0, "extensions", "code")).to eq("unauthorized"), response.body
+      expect(response.parsed_body.dig("data", "predicatesSearch")).to be_nil
+    end
+
     it "auth encrypted will create registered user" do
       expect(app.app_users).to be_blank
 

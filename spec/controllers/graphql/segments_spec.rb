@@ -65,6 +65,7 @@ RSpec.describe GraphqlController, type: :controller do
     end
 
     it "predicates search" do
+      agent_role.update!(role: "agent")
       graphql_post(@graphql_client.data_for(type: "PREDICATES_SEARCH", variables: {
                                               appKey: app.key,
                                               page: 1,
@@ -73,6 +74,19 @@ RSpec.describe GraphqlController, type: :controller do
       expect(graphql_response.errors).to be_nil
       expect(graphql_response.data.predicatesSearch.appUsers.collection).to be_any
       expect(graphql_response.data.predicatesSearch.appUsers.meta).to be_present
+    end
+
+    it "returns an empty page for an unsupported segment comparison" do
+      agent_role.update!(role: "agent")
+      filter = { attribute: "email", type: "string", comparison: "matches", value: "%" }
+      graphql_post(@graphql_client.data_for(type: "PREDICATES_SEARCH", variables: {
+                                              appKey: app.key,
+                                              search: { data: { predicates: [filter] } }
+                                            }))
+
+      expect(graphql_response.errors).to be_nil
+      expect(graphql_response.data.predicatesSearch.appUsers.collection).to eq([])
+      expect(graphql_response.data.predicatesSearch.appUsers.meta.total_count).to eq(0)
     end
 
     it "predicates search invalid" do

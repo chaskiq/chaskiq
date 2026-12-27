@@ -5,6 +5,31 @@ require "chronic"
 class Segment < ApplicationRecord
   include UnionScope
 
+  # Filters are also evaluated from stored campaign and bot settings.
+  # Keep the Arel operations fixed, independent of the supplied comparison name.
+  COMPARISONS = {
+    "eq" => ->(field, value) { field.eq(value) },
+    "not_eq" => ->(field, value) { field.not_eq(value) },
+    "lt" => ->(field, value) { field.lt(value) },
+    "lteq" => ->(field, value) { field.lteq(value) },
+    "gt" => ->(field, value) { field.gt(value) },
+    "gteq" => ->(field, value) { field.gteq(value) },
+    "in" => ->(field, value) { field.in(value) },
+    "not_in" => ->(field, value) { field.not_in(value) }
+  }.freeze
+  NULL_COMPARISONS = {
+    "is_null" => ->(field, _) { field.eq(nil) },
+    "is_not_null" => ->(field, _) { field.not_eq(nil) }
+  }.freeze
+  INTEGER_COMPARISONS = COMPARISONS.slice("eq", "lt", "lteq", "gt", "gteq").merge(NULL_COMPARISONS).freeze
+  STRING_COMPARISONS = COMPARISONS.merge(
+    NULL_COMPARISONS,
+    "contains_start" => ->(field, value) { field.matches("#{value}%") },
+    "contains_ends" => ->(field, value) { field.matches("%#{value}") },
+    "contains" => ->(field, value) { field.matches("%#{value}%") },
+    "not_contains" => ->(field, value) { field.does_not_match("%#{value}%") }
+  ).freeze
+
   belongs_to :app, optional: true
   store :properties, accessors: %i[
     per_page
@@ -19,6 +44,20 @@ class Segment < ApplicationRecord
     return if predicates.blank?
 
     add_errors_on_predicates
+    errors.add(:predicates, "contain an unsupported comparison") unless valid_comparisons?
+  end
+
+  def valid_comparisons?
+    predicates.all? do |predicate|
+      comparison = predicate["comparison"]
+      type = predicate["attribute"] == "tags" ? "string" : predicate["type"]
+      case type
+      when "match" then comparison.nil? || %w[and or match].include?(comparison)
+      when "integer" then INTEGER_COMPARISONS.key?(comparison)
+      when "date" then COMPARISONS.key?(comparison)
+      else STRING_COMPARISONS.key?(comparison)
+      end
+    end
   end
 
   def add_errors_on_predicates
@@ -44,8 +83,9 @@ class Segment < ApplicationRecord
   end
 
   def execute_query
-    arel_table = AppUser.arel_table
-    user_table = AppUser.arel_table
+    # Dropping just one invalid condition could widen the audience.
+    return app.app_users.none unless valid_comparisons?
+
     query_builder
   end
 
@@ -92,54 +132,28 @@ class Segment < ApplicationRecord
   end
 
   def check_predicate(predicate, field)
-    # date predicates
     case predicate["type"]
     when "date"
-      check = cast_date(field).send(predicate["comparison"], Chronic.parse(predicate["value"]))
+      comparison = predicate["comparison"]
+      value = if %w[in not_in].include?(comparison)
+                Array(predicate["value"]).map { |date| Chronic.parse(date)&.to_date }
+              else
+                Chronic.parse(predicate["value"])
+              end
+      COMPARISONS.fetch(comparison).call(cast_date(field), value)
     when "string"
-      check = check_string(predicate, field)
+      check_string(predicate, field)
     when "integer"
-      check = check_integer(predicate, field)
+      check_integer(predicate, field)
     end
   end
 
   def check_integer(predicate, field)
-    case predicate["comparison"]
-    when "is_null"
-      cast_int(field).eq(nil)
-    when "is_not_null"
-      cast_int(field).not_eq(nil)
-    else
-      if %w[eq lt lteq gt gteq].include?(predicate["comparison"])
-        cast_int(field).send(
-          predicate["comparison"],
-          predicate["value"]
-        )
-      end
-    end
+    INTEGER_COMPARISONS.fetch(predicate["comparison"]).call(cast_int(field), predicate["value"])
   end
 
   def check_string(predicate, field)
-    case predicate["comparison"]
-    when "contains_start"
-      query_string = "#{predicate['value']}%"
-      field.matches(query_string)
-    when "contains_ends"
-      query_string = "%#{predicate['value']}"
-      field.matches(query_string)
-    when "is_null"
-      field.eq(nil)
-    when "is_not_null"
-      field.not_eq(nil)
-    when "contains"
-      query_string = "%#{predicate['value']}%"
-      field.matches(query_string)
-    when "not_contains"
-      query_string = "%#{predicate['value']}%"
-      field.does_not_match(query_string)
-    else
-      field.send(predicate["comparison"], predicate["value"])
-    end
+    STRING_COMPARISONS.fetch(predicate["comparison"]).call(field, predicate["value"])
   end
 
   def build_predicate_field(predicate)
@@ -178,20 +192,11 @@ class Segment < ApplicationRecord
       taggings = Arel::Table.new(:taggings).alias("tags_index_#{index}") # Base Rel-var
 
       case predicate["comparison"]
-      when "contains_start"
-        query_string = "#{predicate['value']}%"
-        check = field.matches(query_string)
-      when "contains_ends"
-        query_string = "%#{predicate['value']}"
-        check = field.matches(query_string)
       when "is_null"
         check = tags[:id].not_eq(nil)
         inverse = true
       when "is_not_null"
         check = tags[:id].not_eq(nil)
-      when "contains"
-        query_string = "%#{predicate['value']}%"
-        check = field.matches(query_string)
       when "not_contains"
         query_string = "%#{predicate['value']}%"
         # will inverse on query
@@ -203,7 +208,7 @@ class Segment < ApplicationRecord
         check = field.eq(query_string)
         inverse = true
       else
-        check = field.send(predicate["comparison"], predicate["value"])
+        check = check_string(predicate, field)
       end
 
       # check = field.eq(nil)
@@ -400,6 +405,8 @@ class Segment < ApplicationRecord
   end
 
   def es_search(page = nil, per = nil)
+    return app.app_users.none.page(page).per(per) unless valid_comparisons?
+
     search_attrs = %w[
       id
       type

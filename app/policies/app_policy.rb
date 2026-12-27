@@ -45,19 +45,23 @@ class AppPolicy < ActionPolicy::Base
   ].each do |namespace|
     %w[manage read write].each do |verb|
       define_method "can_#{verb}_#{namespace}?" do |*_my_arg|
+        return false unless agent_only?
+
         find_role_by_resource
         return true if @owner.is_a?(TrueClass)
 
-        PermissionsService.allowed_access_to?(@role.role, namespace, verb)
+        PermissionsService.allowed_access_to?(@role&.role, namespace, verb)
       end
     end
   end
 
   def can_manage_profile?
-    can_manage_team? || @record == @user
+    agent_only? && (can_manage_team? || @record == @user)
   end
 
   def find_role_by_resource
+    return false unless agent_only?
+
     if @record.is_a?(App)
       return @owner ||= true if @record.owner_id == @user.id
 
@@ -74,6 +78,8 @@ class AppPolicy < ActionPolicy::Base
   end
 
   def show?
+    return false unless agent_only?
+
     record.owner_id == user.id || record.roles.where(
       agent_id: user.id
     ).any?
@@ -84,41 +90,42 @@ class AppPolicy < ActionPolicy::Base
   end
 
   def invite_user?
-    record.owner_id == user.id || record.roles.where(
-      agent_id: user.id
-    ).tagged_with("manage").any?
+    manage?
   end
 
   def create_app?
-    user.can_create_apps?
+    agent_only? && user.can_create_apps?
   end
 
   def manage?
+    return false unless agent_only?
+
     record.owner_id == user.id || record.roles.where(
       agent_id: user.id
     ).tagged_with("manage").any?
   end
 
   def update_agent?
+    return false unless agent_only?
+
     role.app.owner_id == user.id ||
       role.agent.id == record.id ||
       role.access_list.include?("manage")
   end
 
   def update_agent_role?
+    return false unless agent_only?
+
     role.app.owner_id == user.id ||
       role.access_list.include?("manage") ||
       role.access_list.include?("admin")
   end
 
   def destroy_agent_role?
-    role.app.owner_id == user.id ||
-      role.access_list.include?("manage") ||
-      role.access_list.include?("admin")
+    update_agent_role?
   end
 
   def update?
-    # here we can access our context and record
-    user.admin? || (user.id == record.user_id)
+    agent_only? && (user.admin? || user.id == record.user_id)
   end
 end
