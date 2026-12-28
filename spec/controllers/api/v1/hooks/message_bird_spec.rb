@@ -1,4 +1,5 @@
 require "rails_helper"
+require "webmock/rspec"
 include ActiveJob::TestHelper
 
 RSpec.describe Api::V1::Hooks::ProviderController, type: :controller do
@@ -230,6 +231,9 @@ RSpec.describe Api::V1::Hooks::ProviderController, type: :controller do
     end
 
     it "receive conversation media" do
+      download = stub_request(:get, "https://media.messagebird.com/v1/media/ab397184-a03a-42de-a2c7-69abc4a0ceaa")
+                 .with { |request| !request.headers.key?("Authorization") }
+                 .to_return(body: "media bytes", headers: { "Content-Type" => "image/jpeg" })
       get(:process_event,
           params: data_for_media(
             id: @pkg.id,
@@ -238,6 +242,7 @@ RSpec.describe Api::V1::Hooks::ProviderController, type: :controller do
             message_id: "1234"
           ))
       perform_enqueued_jobs
+      expect(download).to have_been_requested.once
       expect(response.status).to be == 200
       expect(app.conversations.count).to be == 1
       expect(app.conversations.last.messages).to be_any
@@ -248,6 +253,9 @@ RSpec.describe Api::V1::Hooks::ProviderController, type: :controller do
     end
 
     it "receive conversation video" do
+      download = stub_request(:get, "https://media.messagebird.com/v1/media/2566f6eb-aa00-47fd-9608-604e08bb537d")
+                 .with { |request| !request.headers.key?("Authorization") }
+                 .to_return(body: "media bytes", headers: { "Content-Type" => "video/mp4" })
       get(:process_event,
           params: data_for_video(
             id: @pkg.id,
@@ -256,6 +264,7 @@ RSpec.describe Api::V1::Hooks::ProviderController, type: :controller do
             message_id: "1234"
           ))
       perform_enqueued_jobs
+      expect(download).to have_been_requested.once
       expect(response.status).to be == 200
       expect(app.conversations.count).to be == 1
       expect(app.conversations.last.messages).to be_any
@@ -266,6 +275,9 @@ RSpec.describe Api::V1::Hooks::ProviderController, type: :controller do
     end
 
     it "receive conversation audio" do
+      download = stub_request(:get, "https://media.messagebird.com/v1/media/fa1ca4d6-5aa6-4379-a6ef-8d6ecbeb2617")
+                 .with { |request| !request.headers.key?("Authorization") }
+                 .to_return(body: "media bytes", headers: { "Content-Type" => "audio/ogg" })
       get(:process_event,
           params: data_for_audio(
             id: @pkg.id,
@@ -274,6 +286,7 @@ RSpec.describe Api::V1::Hooks::ProviderController, type: :controller do
             message_id: "1234"
           ))
       perform_enqueued_jobs
+      expect(download).to have_been_requested.once
       expect(response.status).to be == 200
       expect(app.conversations.count).to be == 1
       expect(app.conversations.last.messages).to be_any
