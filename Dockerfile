@@ -1,74 +1,43 @@
-ARG RUBY_VERSION
-FROM ruby:$RUBY_VERSION-slim-bullseye
+ARG RUBY_VERSION=3.3.14
+ARG NODE_MAJOR=22
+FROM node:${NODE_MAJOR}-bookworm-slim AS node
+FROM ruby:${RUBY_VERSION}-slim-bookworm
 
-ARG APP_ENV
+# The official Node 22 image ships npm and Yarn Classic for the yarn.lock workspaces.
+COPY --from=node /usr/local/ /usr/local/
+COPY --from=node /opt/ /opt/
+COPY .docker-files/deps.sh /docker-files/deps.sh
+RUN sh /docker-files/deps.sh
 
-ARG PG_MAJOR
-ARG NODE_MAJOR
-ARG BUNDLER_VERSION
-ARG YARN_VERSION
-
-# Copy Installers
-RUN mkdir -p /docker-files
-COPY .docker-files/ /docker-files
-RUN chmod +x /docker-files/*.sh
-
-# Install Dependencies
-RUN /docker-files/deps.sh
-
-# Install PostgreSQL
-RUN /docker-files/pg.sh
-
-# Install NodeJS, Yarn
-RUN /docker-files/node.sh
-
-# Configure bundler
 ENV LANG=C.UTF-8 BUNDLE_JOBS=4 BUNDLE_RETRY=3
-
-# Uncomment this line if you want to run binstubs without prefixing with `bin/` or `bundle exec`
-# ENV PATH=/app/bin:$BUNDLE_BIN:$PATH
-
-# Upgrade RubyGems and install required Bundler version
-RUN gem update --system && \
-    gem install bundler:$BUNDLER_VERSION
-
-# Change permissions for GEM_HOME
-RUN chmod -R 777 $GEM_HOME
-
-# Add docker user
-RUN adduser --disabled-password --gecos "" docker && adduser docker staff
-
-# Create and change app directory permissions
-RUN mkdir /usr/src/app
-RUN chown -R docker:docker /usr/src/app
-
-# Bundler install gems
 WORKDIR /tmp
-COPY Gemfile Gemfile.lock /tmp/
-RUN bundle install -j ${BUNDLE_JOBS} --retry ${BUNDLE_RETRY}
-# Clean up APT when done
-RUN apt-get clean && rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/* && \
-    truncate -s 0 /var/log/*log
+COPY Gemfile Gemfile.lock ./
+RUN gem install --no-document bundler -v "$(awk '/^BUNDLED WITH/{getline; print $1}' Gemfile.lock)" \
+    && bundle install \
+    && rm -f Gemfile Gemfile.lock
+
+RUN adduser --disabled-password --gecos "" docker \
+    && mkdir -p /usr/src/app && chown docker:docker /usr/src/app
 
 # Ensure setuid and setgid permissions are removed
 RUN find / -perm /6000 -type f -exec chmod a-s {} \; || true
 
-# Change user and set workdir
 USER docker
 WORKDIR /usr/src/app
+COPY --chown=docker:docker . .
 
-# Copy app source into container
-COPY --chown=docker:docker . /usr/src/app/
-
-# Precompile assets - production only
-# Clean up temp files and Yarn cache folder
-RUN NODE_OPTIONS="--max-old-space-size=2048" \
-    RAILS_ENV=${APP_ENV} \
-    AWS_ACCESS_KEY_ID=aa00000 \
-    AWS_SECRET_ACCESS_KEY=aa0000 \
-    AWS_S3_BUCKET=test \
-    AWS_S3_REGION=us-east-1 \
-    SECRET_KEY_BASE=`bin/rails secret` \
-    bundle exec rails assets:precompile --trace \
-    && rm -rf /usr/src/app/node_modules /usr/src/app/tmp/cache/* /tmp/* \
+ARG APP_ENV=production
+# Rails and URLcrypt each decode one hex layer. Keep the build-only value
+# printable after both steps so it can be stored in the process environment.
+RUN CYPRESS_INSTALL_BINARY=0 yarn install --frozen-lockfile --non-interactive \
+    && NODE_OPTIONS="--max-old-space-size=2048" \
+       SKIP_YARN_INSTALL=1 \
+       RAILS_ENV=${APP_ENV} \
+       AWS_ACCESS_KEY_ID=aa00000 \
+       AWS_SECRET_ACCESS_KEY=aa0000 \
+       AWS_S3_BUCKET=test \
+       AWS_S3_REGION=us-east-1 \
+       SECRET_KEY_BASE="$(ruby -rsecurerandom -e 'print SecureRandom.hex(32).unpack1("H*").unpack1("H*")')" \
+       bundle exec rails assets:precompile \
+    && rm -rf node_modules tmp/cache \
     && yarn cache clean

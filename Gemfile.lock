@@ -5,18 +5,18 @@ GIT
     emoji_data (0.2.0)
 
 GIT
-  remote: https://github.com/frederikspang/roadie-rails.git
+  remote: https://github.com/Mange/roadie-rails.git
   revision: a13712c32f68aacf425c8dbe552abc5ddd74b4e5
-  branch: master
+  ref: a13712c32f68aacf425c8dbe552abc5ddd74b4e5
   specs:
     roadie-rails (3.0.0)
       railties (>= 5.1)
       roadie (~> 5.0)
 
 GIT
-  remote: https://github.com/jules-w2/globalize.git
+  remote: https://github.com/globalize/globalize.git
   revision: 6013c2dd615759ff55892f950b4cb7e8ea36c641
-  branch: main
+  ref: 6013c2dd615759ff55892f950b4cb7e8ea36c641
   specs:
     globalize (6.3.0)
       activemodel (>= 4.2, < 8)
@@ -844,7 +844,7 @@ DEPENDENCIES
   webmock
 
 RUBY VERSION
-   ruby 3.3.5p100
+   ruby 3.3.14p208
 
 BUNDLED WITH
    2.4.10

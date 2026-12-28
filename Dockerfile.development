@@ -1,53 +1,19 @@
-ARG RUBY_VERSION
-FROM ruby:$RUBY_VERSION-slim-bullseye
+ARG RUBY_VERSION=3.3.14
+ARG NODE_MAJOR=22
+FROM node:${NODE_MAJOR}-bookworm-slim AS node
+FROM ruby:${RUBY_VERSION}-slim-bookworm
 
-ARG APP_ENV
+# The official Node 22 image ships npm and Yarn Classic for the yarn.lock workspaces.
+COPY --from=node /usr/local/ /usr/local/
+COPY --from=node /opt/ /opt/
+COPY .docker-files/deps.sh /docker-files/deps.sh
+RUN sh /docker-files/deps.sh
 
-ARG PG_MAJOR
-ARG NODE_MAJOR
-ARG BUNDLER_VERSION
-ARG YARN_VERSION
-
-# Copy Installers
-RUN mkdir -p /docker-files
-COPY .docker-files/ /docker-files
-RUN chmod +x /docker-files/*.sh
-
-# Install Dependencies
-RUN /docker-files/deps.sh
-
-# Install PostgreSQL
-RUN /docker-files/pg.sh
-
-# Install NodeJS, Yarn
-RUN /docker-files/node.sh
-
-# Configure bundler
 ENV LANG=C.UTF-8 BUNDLE_JOBS=4 BUNDLE_RETRY=3
-
-# Configure bundler
-ENV LANG=C.UTF-8 \
-  BUNDLE_JOBS=4 \
-  BUNDLE_RETRY=3
-
-# Uncomment this line if you store Bundler settings in the project's root
-# ENV BUNDLE_APP_CONFIG=.bundle
-
-# Uncomment this line if you want to run binstubs without prefixing with `bin/` or `bundle exec`
-ENV PATH /app/bin:$PATH
-
-# Upgrade RubyGems and install required Bundler version
-RUN gem update --system && \
-  gem install bundler:$BUNDLER_VERSION
-
-# Create a directory for the app code
-RUN mkdir -p /app
-
-# Bundler install gems
 WORKDIR /tmp
-COPY Gemfile Gemfile.lock /tmp/
-RUN bundle install -j ${BUNDLE_JOBS} --retry ${BUNDLE_RETRY}
-RUN yarn install
+COPY Gemfile Gemfile.lock ./
+RUN gem install --no-document bundler -v "$(awk '/^BUNDLED WITH/{getline; print $1}' Gemfile.lock)" \
+    && bundle install
 
-
+ENV PATH="/app/bin:${PATH}"
 WORKDIR /app

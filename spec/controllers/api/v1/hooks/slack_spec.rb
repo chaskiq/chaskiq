@@ -2,6 +2,8 @@ require "rails_helper"
 include ActiveJob::TestHelper
 
 RSpec.describe Api::V1::Hooks::ProviderController, type: :controller do
+  include_context "mock URL downloads"
+
   let(:slack_owner) do
     {}
   end
@@ -352,6 +354,13 @@ RSpec.describe Api::V1::Hooks::ProviderController, type: :controller do
       ActiveJob::Base.queue_adapter = :test
       ActiveJob::Base.queue_adapter.perform_enqueued_at_jobs = false
 
+      %w[AAAAA UR2A93SRK].each do |id|
+        stub_request(:get, "https://slack.com/api/users.info").with(query: { user: id })
+          .to_return(body: { user: { profile: { email: agent_role.email } } }.to_json)
+      end
+      stub_request(:post, "https://slack.com/api/chat.update").to_return(body: { ok: true }.to_json)
+      stub_request(:post, "https://slack.com/api/chat.postMessage").to_return(body: { ok: true, ts: "123" }.to_json)
+
       conversation
 
       AppPackageIntegration.any_instance
@@ -517,6 +526,9 @@ RSpec.describe Api::V1::Hooks::ProviderController, type: :controller do
       end
 
       it "receive message multiline" do
+        multiple_lines_content.fetch("files").each do |file|
+          stub_request(:get, file.fetch("url_private_download")).to_return(body: "image bytes")
+        end
         get(:global_process_event, params: message_blocks(
           global: true,
           additional_data: multiple_lines_content,

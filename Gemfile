@@ -3,7 +3,7 @@
 source "https://rubygems.org"
 git_source(:github) { |repo| "https://github.com/#{repo}.git" }
 
-ruby "3.3.5"
+ruby "3.3.14"
 
 # gem 'google-protobuf', git: 'https://github.com/google/protobuf'
 
@@ -96,7 +96,7 @@ gem "sidekiq" # , "~> 6.5"
 
 gem "emoji_data", github: "chaskiq/emoji_data.rb"
 gem "roadie"
-gem "roadie-rails", github: "frederikspang/roadie-rails", branch: "master"
+gem "roadie-rails", github: "Mange/roadie-rails", ref: "a13712c32f68aacf425c8dbe552abc5ddd74b4e5"
 gem "urlcrypt"
 
 gem "aws-sdk-rails"
@@ -128,8 +128,7 @@ gem "biz", "~> 1.8"
 # gem "i18n-js"
 gem "i18n-js", "~> 4.0.0.alpha1"
 
-# gem "globalize", github: "globalize/globalize", branch: "main"
-gem "globalize", github: "jules-w2/globalize", branch: "main"
+gem "globalize", github: "globalize/globalize", ref: "6013c2dd615759ff55892f950b4cb7e8ea36c641"
 
 # To use Stripe, also include:
 gem "stripe", "~> 6.0"

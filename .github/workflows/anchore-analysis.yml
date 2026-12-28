@@ -2,38 +2,31 @@ name: Container Image CI
 
 on:
   push:
-    branches-ignore:
-      - main
-      - master
-      - l10n_master2
+    branches-ignore: [main, master, l10n_master2]
+
+permissions:
+  contents: read
+  security-events: write
 
 jobs:
   build:
-    runs-on: ubuntu-latest
-
+    runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v2
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
-      - name: Build the Container image
-        run: |
-          docker build --build-arg APP_ENV=production \
-               --build-arg RUBY_VERSION=3.3.5 \
-               --build-arg PG_MAJOR=15 \
-               --build-arg NODE_MAJOR=16 \
-               --build-arg YARN_VERSION=1.13.0 \
-               --build-arg BUNDLER_VERSION=2.3.26 \
-               --file Dockerfile \
-               --tag localbuild/testimage:latest \
-               .
+      - name: Build the container image
+        run: docker build --tag localbuild/testimage:latest .
 
-      - uses: anchore/scan-action@v3.2.4
+      - uses: anchore/scan-action@v7
         id: scan
         with:
-          image: 'localbuild/testimage:latest'
+          image: localbuild/testimage:latest
           fail-build: false
-          acs-report-enable: true
+          output-format: sarif
 
-      - name: upload Anchore scan SARIF report
-        uses: github/codeql-action/upload-sarif@v1
+      - name: Upload Anchore report
+        uses: github/codeql-action/upload-sarif@v4
         with:
           sarif_file: ${{ steps.scan.outputs.sarif }}

@@ -2,6 +2,8 @@ require "rails_helper"
 include ActiveJob::TestHelper
 
 RSpec.describe Api::V1::Hooks::ProviderController, type: :controller do
+  include_context "mock URL downloads"
+
   def block_actions(id:, message_data: {}, conversation: nil)
     payload = {}
 
@@ -164,10 +166,11 @@ RSpec.describe Api::V1::Hooks::ProviderController, type: :controller do
 
     describe "model" do
       it "visitor converted" do
-        perform_enqueued_jobs do
-          allow_any_instance_of(MessageApis::Pipedrive).to receive(:trigger).once
-          visitor.update(email: "aaa@aa.cl")
-        end
+        request = stub_request(:post, "https://api.pipedrive.com/v1/persons?api_token=aaa")
+                  .with(body: hash_including(email: "aaa@aa.cl"))
+                  .to_return(body: { success: true, data: { id: 1 } }.to_json)
+        perform_enqueued_jobs { visitor.update!(email: "aaa@aa.cl") }
+        expect(request).to have_been_requested.once
       end
 
       # success response
@@ -199,7 +202,7 @@ RSpec.describe Api::V1::Hooks::ProviderController, type: :controller do
         visitor.external_profiles.create(provider: "pipedrive", profile_id: 1)
 
         MessageApis::Pipedrive::Api.any_instance
-                                   .stub(:create_person)
+                                   .stub(:person).with("1")
                                    .and_return(JSON.parse(success))
 
         perform_enqueued_jobs do
