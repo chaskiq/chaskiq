@@ -1,8 +1,5 @@
 # frozen_string_literal: true
 
-require "link_renamer"
-require "open-uri"
-
 class Campaign < Message
   validates :from_name, presence: true # , unless: :step_1?
   validates :from_email, presence: true # , unless: :step_1?
@@ -101,18 +98,15 @@ class Campaign < Message
   end
 
   def mustache_template_for(subscriber, html: nil)
-    link_prefix = host + "/campaigns/#{id}/tracks/#{subscriber.encoded_id}/click?r="
-
-    # html = LinkRenamer.convert(premailer, link_prefix)
     subscriber_options = subscriber.attributes
                                    .merge(attributes_for_template(subscriber))
                                    .merge(subscriber.properties)
+    render_template(html || premailer, subscriber_options)
+  end
 
-    compiled_premailer = (html || premailer).gsub("%7B%7B", "{{").gsub("%7D%7D", "}}")
-    Mustache.render(compiled_premailer, subscriber_options)
-
-    # html = LinkRenamer.convert(compiled_mustache, link_prefix)
-    # html
+  def preview_html
+    html = serialized_content.present? ? html_from_serialized : html_content
+    render_template(html, name: "Alex Example", first_name: "Alex", last_name: "Example", email: "alex@example.com")
   end
 
   def campaign_url
@@ -125,17 +119,14 @@ class Campaign < Message
     campaign_url = "#{host}/api/v1/apps/#{app.key}/messages/#{id}"
   end
 
-  def apply_premailer(opts = {})
-    host = Rails.application.routes.default_url_options[:host]
-    skip_track_image = opts[:exclude_gif] ? "exclude_gif=true" : nil
-    premailer_url = ["#{host}/apps/#{app.key}/premailer/#{id}", skip_track_image].join("?")
-    url = URI.parse(premailer_url)
-    update_column(:premailer, clean_inline_css(url))
+  def apply_premailer(_opts = {})
+    html = ApplicationController.render(
+      template: "campaigns/iframe", layout: false, locals: { content: html_content }
+    )
+    update_column(:premailer, clean_inline_css(html))
   end
 
-  # will remove content blocks text
-  def clean_inline_css(url)
-    html = URI.open(url).readlines.join
+  def clean_inline_css(html)
     document = Roadie::Document.new html
     new_html = document.transform
 
@@ -213,5 +204,12 @@ class Campaign < Message
        else
          ""
        end)
+  end
+
+  private
+
+  def render_template(html, attributes)
+    template = html.to_s.gsub("%7B%7B", "{{").gsub("%7D%7D", "}}")
+    Mustache.render(template, attributes)
   end
 end

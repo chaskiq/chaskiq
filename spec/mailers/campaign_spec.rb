@@ -8,7 +8,7 @@ RSpec.describe CampaignMailer, type: :mailer do
   let!(:subscriber) do
     app.add_user(email: Faker::Internet.email, properties: {
                    custom_country: "albania",
-                   name: Faker::Name.unique.name,
+                   name: "Robin O'Neil",
                    country: "Athens",
                    company: "Acme"
                  })
@@ -48,7 +48,7 @@ RSpec.describe CampaignMailer, type: :mailer do
     at = campaign.attributes_for_template(subscriber)
     expect(last_email.subject).to_not be_blank
 
-    expect(last_email.body).to include(subscriber.name)
+    expect(Nokogiri::HTML(last_email.body.decoded).text).to include(subscriber.name)
     expect(last_email.body).to include(subscriber.last_name)
     expect(last_email.body).to include(subscriber.email)
 

@@ -9,10 +9,19 @@ class ApplicationController < ActionController::Base
   layout :layout_by_resource
 
   def preview
-    @app = App.find_by(key: params[:app])
-    @campaign = @app.campaigns.find(params[:id])
-    # render plain: "hello"
-    render "campaigns/iframe", layout: false
+    return head :unauthorized if current_agent.nil? || current_agent.access_locked?
+
+    app = App.find_by(key: params[:app])
+    return head :not_found unless app
+    return head :forbidden unless AppPolicy.new(app, user: current_agent).can_read_campaigns?
+
+    campaign = app.campaigns.find_by(id: params[:id])
+    return head :not_found unless campaign
+
+    no_store
+    response.headers["Content-Security-Policy"] = "sandbox; frame-ancestors 'self'"
+    content = params[:preview].present? ? campaign.preview_html : campaign.html_content
+    render "campaigns/iframe", layout: false, locals: { content: helpers.sanitize(content) }
   end
 
   def dummy_webhook
