@@ -72,7 +72,11 @@ jobs:
         run: bundle exec rspec --format documentation ./spec
 
       - name: Run Cypress
+        env:
+          # Keep Rails from reinstalling the store copies on server startup.
+          DISABLE_AUTOLOAD_APPSTORE: 'true'
         run: |
           bundle exec rails server -b 127.0.0.1 -p 5002 -d
           curl --silent --show-error --retry 15 --retry-delay 2 --retry-connrefused http://localhost:5002/ -o /dev/null
-          yarn cypress:run
+          # Use the browser bundled with our locked Cypress version.
+          yarn cypress run --headless --browser electron --config video=false
