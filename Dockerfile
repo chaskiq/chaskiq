@@ -27,6 +27,8 @@ WORKDIR /usr/src/app
 COPY --chown=docker:docker . .
 
 ARG APP_ENV=production
+# Rails and URLcrypt each decode one hex layer. Keep the build-only value
+# printable after both steps so it can be stored in the process environment.
 RUN CYPRESS_INSTALL_BINARY=0 yarn install --frozen-lockfile --non-interactive \
     && NODE_OPTIONS="--max-old-space-size=2048" \
        SKIP_YARN_INSTALL=1 \
@@ -35,7 +37,7 @@ RUN CYPRESS_INSTALL_BINARY=0 yarn install --frozen-lockfile --non-interactive \
        AWS_SECRET_ACCESS_KEY=aa0000 \
        AWS_S3_BUCKET=test \
        AWS_S3_REGION=us-east-1 \
-       SECRET_KEY_BASE="$(ruby -rsecurerandom -e 'print SecureRandom.hex(64)')" \
+       SECRET_KEY_BASE="$(ruby -rsecurerandom -e 'print SecureRandom.hex(32).unpack1("H*").unpack1("H*")')" \
        bundle exec rails assets:precompile \
     && rm -rf node_modules tmp/cache \
     && yarn cache clean
