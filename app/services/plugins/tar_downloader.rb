@@ -73,6 +73,12 @@ class Plugins::TarDownloader
 
     Dir.glob("#{extracted_path}/*/*/").each do |folder|
       folder_name = File.basename(folder)
+      # Rails eager-loads the tools shipped with this optional integration.
+      if folder_name == "llm" && !defined?(::RubyLLM::Tool)
+        Rails.logger.info("Skipping the Llm package because RubyLLM is unavailable")
+        next
+      end
+
       destination_folder = File.join(destination_path, folder_name)
 
       package_name = folder_name.camelcase
