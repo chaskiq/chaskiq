@@ -1,12 +1,8 @@
-set -x
+#!/bin/sh
+set -eu
 
-# Install Dependencies
-apt-get update -qq \
-  && DEBIAN_FRONTEND=noninteractive apt-get install -yq --no-install-recommends \
-    build-essential \
-    gnupg2 \
-    curl \
-    less \
-    git \
-    imagemagick \
-    zlib1g-dev
+apt-get update -qq
+DEBIAN_FRONTEND=noninteractive apt-get install -yq --no-install-recommends \
+  build-essential ca-certificates curl git imagemagick less \
+  libpq-dev libyaml-dev postgresql-client zlib1g-dev
+rm -rf /var/lib/apt/lists/*
