@@ -2,6 +2,8 @@ require "rails_helper"
 include ActiveJob::TestHelper
 
 RSpec.describe Api::V1::Hooks::ProviderController, type: :controller do
+  include_context "mock URL downloads"
+
   let(:owner_phone) do
     "1111"
   end
@@ -417,9 +419,8 @@ RSpec.describe Api::V1::Hooks::ProviderController, type: :controller do
         sender: user_phone
       ))
 
-      allow_any_instance_of(
-        MessageApis::Dialog360::Api
-      ).to receive(:get_message_id).and_return(1)
+      stub_request(:post, "https://waba-sandbox.360dialog.io/v1/messages")
+        .to_return(body: { messages: [{ id: "1" }] }.to_json)
 
       perform_enqueued_jobs
 

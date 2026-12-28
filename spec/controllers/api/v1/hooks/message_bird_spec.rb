@@ -1,8 +1,9 @@
 require "rails_helper"
-require "webmock/rspec"
 include ActiveJob::TestHelper
 
 RSpec.describe Api::V1::Hooks::ProviderController, type: :controller do
+  include_context "mock URL downloads"
+
   let(:owner_phone) do
     "+1111"
   end
