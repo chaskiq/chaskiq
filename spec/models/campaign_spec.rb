@@ -105,13 +105,26 @@ RSpec.describe Campaign, type: :model do
     end
   end
 
+  describe "#apply_premailer" do
+    it "renders the email locally and keeps personalization for delivery" do
+      campaign.update!(html_content: html_content)
+      expect(URI).not_to receive(:open)
+
+      campaign.apply_premailer
+      expect(campaign.reload.premailer).to include("{{name}}", "{{email}}", "{{campaign_unsubscribe}}")
+      rendered = Nokogiri::HTML.fragment(campaign.compiled_template_for(subscriber)).text
+      expect(rendered).to include(subscriber.name, subscriber.email)
+      expect(rendered).not_to include("alex@example.com")
+    end
+  end
+
   context "template compilation" do
     it "will render subscriber attributes" do
       campaign.html_content = html_content
       campaign.save
       expect(campaign.html_content).to be == html_content
       allow_any_instance_of(Campaign).to receive(:premailer).and_return("{{name}}")
-      expect(campaign.mustache_template_for(subscriber)).to include(subscriber.name)
+      expect(Nokogiri::HTML.fragment(campaign.mustache_template_for(subscriber)).text).to include(subscriber.name)
     end
   end
 
